@@ -158,102 +158,219 @@ function controllerPage(token) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RK Phone Control</title>
 <style>
-body{font-family:sans-serif;margin:16px;background:#111;color:#eee}
-button{padding:12px 16px;margin:4px;font-size:16px;border-radius:8px;border:0;background:#ff7a00;color:#fff;cursor:pointer}
-button.alt{background:#333}
-input{padding:11px;margin:4px;font-size:16px;border-radius:8px;border:1px solid #555;background:#222;color:#fff}
-#shot{max-width:420px;width:100%;border:2px solid #444;border-radius:8px;cursor:crosshair;background:#000;min-height:200px}
-#out{white-space:pre-wrap;background:#1c1c1c;padding:12px;border-radius:8px;max-height:320px;overflow:auto}
-.row{display:flex;flex-wrap:wrap;align-items:center}
+*{box-sizing:border-box}
+body{font-family:sans-serif;margin:0;background:#111;color:#eee;overflow:hidden}
+header{display:flex;align-items:center;gap:8px;padding:8px 12px;background:#1a1a1a;flex-wrap:wrap}
+header b{font-size:17px;margin-right:4px}
+button{padding:9px 14px;font-size:15px;border-radius:8px;border:0;background:#333;color:#fff;cursor:pointer}
+button:active{background:#ff7a00}
+#status{font-size:13px;color:#9e9}
+#status.off{color:#e88}
+#log{font-size:12px;color:#aaa;margin-left:auto;max-width:45%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+main{display:flex;justify-content:center;align-items:flex-start;height:calc(100vh - 96px);padding:6px}
+#wrap{position:relative;height:100%;max-width:100%}
+#shot{height:100%;max-width:100%;object-fit:contain;border:2px solid #444;border-radius:10px;background:#000;cursor:crosshair;touch-action:none;user-select:none;-webkit-user-drag:none}
+#line{position:absolute;border-top:3px solid #ff7a00;transform-origin:0 50%;pointer-events:none;display:none;filter:drop-shadow(0 0 3px #000)}
+#dot{position:absolute;width:18px;height:18px;border:3px solid #ff7a00;border-radius:50%;pointer-events:none;display:none;transform:translate(-50%,-50%)}
+footer{padding:4px 12px;font-size:12px;color:#888;text-align:center}
 </style></head><body>
-<h2>RK Phone Control</h2>
-<p id="status">Status check ho raha hai...</p>
-<div class="row">
-<button id="btn-screenshot">Screenshot</button>
-<button id="btn-tree">Screen Text</button>
-<button id="btn-ping" class="alt">Ping</button>
-<button id="btn-back" class="alt">Back</button>
-<button id="btn-home" class="alt">Home</button>
-<button id="btn-recents" class="alt">Recents</button>
-</div>
-<div class="row">
-<button id="btn-swipe-up" class="alt">Swipe Up</button>
-<button id="btn-swipe-down" class="alt">Swipe Down</button>
-<button id="btn-swipe-left" class="alt">Swipe Left</button>
-<button id="btn-swipe-right" class="alt">Swipe Right</button>
-</div>
-<p>Screenshot par click karne se phone par wahi jagah tap hoga.</p>
-<img id="shot" alt="Phone screenshot yahan dikhega">
-<div class="row">
-<input id="type-text" placeholder="Type karne wala text" size="28">
-<button id="btn-type">Type Karo</button>
-</div>
-<div class="row">
-<input id="click-text" placeholder="Button ka text, jaise Save" size="28">
-<button id="btn-click-text">Text Par Tap</button>
-</div>
-<div class="row">
-<input id="open-package" placeholder="App package, jaise com.whatsapp" size="28">
-<button id="btn-open">App Kholo</button>
-<button id="btn-apps" class="alt">Apps List</button>
-</div>
-<h3>Result</h3>
-<div id="out">Taiyaar hai.</div>
+<header>
+<b>RK Phone</b>
+<button id="btn-back">◀ Back</button>
+<button id="btn-home">⌂ Home</button>
+<button id="btn-recents">▦ Recents</button>
+<button id="btn-refresh">⟳ Refresh</button>
+<button id="btn-pause">⏸ Pause</button>
+<span id="status">check ho raha hai…</span>
+<span id="log"></span>
+</header>
+<main><div id="wrap">
+<img id="shot" alt="Phone screen — live aa rahi hai…" draggable="false">
+<div id="line"></div><div id="dot"></div>
+</div></main>
+<footer>Click = tap · Drag = swipe · Scroll = scroll · Keyboard se seedha type hoga · Esc = Back</footer>
 <script>
 const TOKEN = ${JSON.stringify(token)};
-const out = document.getElementById('out');
 const shot = document.getElementById('shot');
-async function cmd(c, args) {
-  out.textContent = 'Bhej raha hai: ' + c + ' ...';
-  try {
-    const r = await fetch('/api/command', {method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({token: TOKEN, cmd: c, args: args || {}, wait: true})});
-    const j = await r.json();
-    const result = j.result || j;
-    if (result.image_base64) {
-      shot.src = 'data:' + (result.image_type || 'image/jpeg') + ';base64,' + result.image_base64;
-      const copy = Object.assign({}, result); delete copy.image_base64;
-      out.textContent = JSON.stringify(copy, null, 2);
-    } else if (result.text) {
-      out.textContent = result.text;
-    } else {
-      out.textContent = JSON.stringify(result, null, 2);
-    }
-    return result;
-  } catch (e) { out.textContent = 'Error: ' + e.message; }
+const wrap = document.getElementById('wrap');
+const line = document.getElementById('line');
+const dot = document.getElementById('dot');
+const statusEl = document.getElementById('status');
+const logEl = document.getElementById('log');
+let paused = false;
+let busy = false;          // ek command chal raha hai
+let queue = Promise.resolve();
+let dragging = false;
+let typeBuffer = '';
+let typeTimer = null;
+let wheelAcc = 0, wheelAccX = 0, wheelTimer = null;
+let lastShotAt = 0;
+
+function log(msg) { logEl.textContent = msg; }
+
+async function rawCmd(c, args) {
+  const r = await fetch('/api/command', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({token: TOKEN, cmd: c, args: args || {}, wait: true})});
+  const j = await r.json();
+  return j.result || j;
 }
+
+// Saare commands ek line me chalte hain, takraav nahi hota.
+function cmd(c, args) {
+  const run = async () => {
+    busy = true;
+    try {
+      const result = await rawCmd(c, args);
+      if (result && result.ok === false) log(c + ': ' + (result.error || 'error'));
+      return result;
+    } catch (e) { log(c + ' error: ' + e.message); return {ok:false}; }
+    finally { busy = false; }
+  };
+  queue = queue.then(run, run);
+  return queue;
+}
+
+async function refreshShot() {
+  if (paused || busy || dragging || document.hidden) return;
+  const result = await cmd('screenshot', {width: 540, quality: 55});
+  if (result && result.image_base64) {
+    shot.src = 'data:' + (result.image_type || 'image/jpeg') + ';base64,' + result.image_base64;
+    lastShotAt = Date.now();
+    log('live · ' + new Date().toLocaleTimeString());
+  }
+}
+// Live loop: har ~1.5s, command/drag ke time ruk jata hai.
+(function loop() {
+  refreshShot().finally(() => setTimeout(loop, 1500));
+})();
+
 async function status() {
   try {
     const r = await fetch('/api/status?token=' + TOKEN);
     const j = await r.json();
-    document.getElementById('status').textContent = j.phone_online
-      ? 'Phone ONLINE hai' : 'Phone offline lag raha hai — app me session ON karo';
-  } catch (e) { document.getElementById('status').textContent = 'Status error: ' + e.message; }
+    statusEl.textContent = j.phone_online ? '● ONLINE' : '● OFFLINE — session ON karo';
+    statusEl.className = j.phone_online ? '' : 'off';
+  } catch (e) { statusEl.textContent = '● status error'; statusEl.className = 'off'; }
 }
-document.getElementById('btn-screenshot').onclick = () => cmd('screenshot');
-document.getElementById('btn-tree').onclick = () => cmd('tree');
-document.getElementById('btn-ping').onclick = () => cmd('ping');
-document.getElementById('btn-back').onclick = () => cmd('back');
-document.getElementById('btn-home').onclick = () => cmd('home');
-document.getElementById('btn-recents').onclick = () => cmd('recents');
-document.getElementById('btn-swipe-up').onclick = () => cmd('swipe', {x1:0.5,y1:0.75,x2:0.5,y2:0.3});
-document.getElementById('btn-swipe-down').onclick = () => cmd('swipe', {x1:0.5,y1:0.3,x2:0.5,y2:0.75});
-document.getElementById('btn-swipe-left').onclick = () => cmd('swipe', {x1:0.8,y1:0.5,x2:0.2,y2:0.5});
-document.getElementById('btn-swipe-right').onclick = () => cmd('swipe', {x1:0.2,y1:0.5,x2:0.8,y2:0.5});
-document.getElementById('btn-type').onclick = () => cmd('type', {text: document.getElementById('type-text').value});
-document.getElementById('btn-click-text').onclick = () => cmd('click_text', {text: document.getElementById('click-text').value});
-document.getElementById('btn-open').onclick = () => cmd('open', {package: document.getElementById('open-package').value.trim()});
-document.getElementById('btn-apps').onclick = () => cmd('apps');
-shot.onclick = (e) => {
+status(); setInterval(status, 5000);
+
+function afterAction() { setTimeout(refreshShot, 400); }
+
+document.getElementById('btn-back').onclick = () => cmd('back').then(afterAction);
+document.getElementById('btn-home').onclick = () => cmd('home').then(afterAction);
+document.getElementById('btn-recents').onclick = () => cmd('recents').then(afterAction);
+document.getElementById('btn-refresh').onclick = () => { paused = false; syncPause(); refreshShot(); };
+const pauseBtn = document.getElementById('btn-pause');
+function syncPause() { pauseBtn.textContent = paused ? '▶ Resume' : '⏸ Pause'; }
+pauseBtn.onclick = () => { paused = !paused; syncPause(); log(paused ? 'live paused' : 'live chalu'); };
+
+// --- Screen par click / drag / long-press ---
+let downAt = 0, downX = 0, downY = 0;
+function ratio(e) {
   const r = shot.getBoundingClientRect();
-  const x = (e.clientX - r.left) / r.width;
-  const y = (e.clientY - r.top) / r.height;
-  cmd('tap', {x: x, y: y}).then(() => setTimeout(() => cmd('screenshot'), 700));
-};
-status(); setInterval(status, 10000);
-cmd('screenshot');
+  return {
+    x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)),
+    y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)),
+    px: e.clientX - r.left, py: e.clientY - r.top, rect: r
+  };
+}
+shot.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  shot.setPointerCapture(e.pointerId);
+  const p = ratio(e);
+  dragging = true; downAt = Date.now(); downX = p.x; downY = p.y;
+  dot.style.display = 'block';
+  dot.style.left = (shot.offsetLeft + p.px) + 'px';
+  dot.style.top = (shot.offsetTop + p.py) + 'px';
+});
+shot.addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  const p = ratio(e);
+  const r = p.rect;
+  const x1 = shot.offsetLeft + downX * r.width, y1 = shot.offsetTop + downY * r.height;
+  const x2 = shot.offsetLeft + p.px, y2 = shot.offsetTop + p.py;
+  const dx = x2 - x1, dy = y2 - y1;
+  line.style.display = 'block';
+  line.style.left = x1 + 'px'; line.style.top = y1 + 'px';
+  line.style.width = Math.hypot(dx, dy) + 'px';
+  line.style.transform = 'rotate(' + Math.atan2(dy, dx) + 'rad)';
+});
+shot.addEventListener('pointerup', (e) => {
+  if (!dragging) return;
+  dragging = false;
+  line.style.display = 'none'; dot.style.display = 'none';
+  const p = ratio(e);
+  const dist = Math.hypot(p.x - downX, p.y - downY);
+  const held = Date.now() - downAt;
+  if (dist < 0.02) {
+    if (held > 500) cmd('swipe', {x1: downX, y1: downY, x2: downX, y2: downY, duration: 650}).then(afterAction); // long-press
+    else cmd('tap', {x: p.x, y: p.y}).then(afterAction);
+  } else {
+    const dur = Math.min(600, Math.max(150, held));
+    cmd('swipe', {x1: downX, y1: downY, x2: p.x, y2: p.y, duration: dur}).then(afterAction);
+  }
+});
+shot.addEventListener('pointercancel', () => { dragging = false; line.style.display = 'none'; dot.style.display = 'none'; });
+shot.addEventListener('contextmenu', (e) => e.preventDefault());
+
+// --- Scroll wheel = swipe ---
+shot.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  wheelAcc += e.deltaY; wheelAccX += e.deltaX;
+  clearTimeout(wheelTimer);
+  wheelTimer = setTimeout(() => {
+    const dy = wheelAcc, dx = wheelAccX;
+    wheelAcc = 0; wheelAccX = 0;
+    if (Math.abs(dy) >= Math.abs(dx) && Math.abs(dy) > 5) {
+      const mag = Math.min(0.45, Math.max(0.15, Math.abs(dy) / 900));
+      // wheel neeche = page neeche = ungli upar swipe
+      const y1 = dy > 0 ? 0.5 + mag / 2 : 0.5 - mag / 2;
+      const y2 = dy > 0 ? 0.5 - mag / 2 : 0.5 + mag / 2;
+      cmd('swipe', {x1: 0.5, y1: y1, x2: 0.5, y2: y2, duration: 250}).then(afterAction);
+    } else if (Math.abs(dx) > 5) {
+      const mag = Math.min(0.45, Math.max(0.15, Math.abs(dx) / 900));
+      const x1 = dx > 0 ? 0.5 + mag / 2 : 0.5 - mag / 2;
+      const x2 = dx > 0 ? 0.5 - mag / 2 : 0.5 + mag / 2;
+      cmd('swipe', {x1: x1, y1: 0.5, x2: x2, y2: 0.5, duration: 250}).then(afterAction);
+    }
+  }, 120);
+}, {passive: false});
+
+// --- Keyboard seedha phone me ---
+function flushType() {
+  if (!typeBuffer) return Promise.resolve();
+  const text = typeBuffer; typeBuffer = '';
+  return cmd('type', {text: text, append: true}).then(afterAction);
+}
+window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'Escape') { e.preventDefault(); flushType().then(() => cmd('back').then(afterAction)); return; }
+  if (e.key === 'Backspace') {
+    e.preventDefault();
+    if (typeBuffer) { typeBuffer = typeBuffer.slice(0, -1); log('type: ' + typeBuffer); }
+    else cmd('key', {key: 'backspace'}).then(afterAction);
+    return;
+  }
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    flushType().then(() => cmd('key', {key: 'enter'}).then(afterAction));
+    return;
+  }
+  if (e.key && e.key.length === 1) {
+    e.preventDefault();
+    typeBuffer += e.key;
+    log('type: ' + typeBuffer);
+    clearTimeout(typeTimer);
+    typeTimer = setTimeout(flushType, 300);
+  }
+});
+window.addEventListener('paste', (e) => {
+  const text = (e.clipboardData || window.clipboardData).getData('text');
+  if (text) { e.preventDefault(); typeBuffer += text; flushType(); }
+});
 </script></body></html>`;
 }
+
 
 http.createServer((req, res) => {
   handle(req, res).catch((e) => sendJson(res, 500, { ok: false, error: String(e && e.message || e) }));
