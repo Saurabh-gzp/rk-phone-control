@@ -173,6 +173,14 @@ main{display:flex;justify-content:center;align-items:flex-start;height:calc(100v
 #line{position:absolute;border-top:3px solid #ff7a00;transform-origin:0 50%;pointer-events:none;display:none;filter:drop-shadow(0 0 3px #000)}
 #dot{position:absolute;width:18px;height:18px;border:3px solid #ff7a00;border-radius:50%;pointer-events:none;display:none;transform:translate(-50%,-50%)}
 footer{padding:4px 12px;font-size:12px;color:#888;text-align:center}
+#textview{display:none;flex:1;min-width:280px;max-width:560px;height:100%;overflow-y:auto;background:#181818;border:2px solid #ff7a00;border-radius:10px;padding:8px;margin-left:8px}
+#textview h3{margin:4px 0 8px;font-size:15px;color:#ffb066}
+.win{font-size:12px;color:#9cf;margin:10px 0 4px;font-weight:bold}
+.node{display:block;width:100%;text-align:left;background:#242424;margin:3px 0;padding:7px 9px;font-size:14px;line-height:1.35}
+.node:hover{background:#333}
+.node .meta{display:block;font-size:11px;color:#999}
+.node .flag{color:#ffb066;font-size:11px}
+main{gap:0}
 </style></head><body>
 <header>
 <b>RK Phone</b>
@@ -181,13 +189,14 @@ footer{padding:4px 12px;font-size:12px;color:#888;text-align:center}
 <button id="btn-recents">▦ Recents</button>
 <button id="btn-refresh">⟳ Refresh</button>
 <button id="btn-pause">⏸ Pause</button>
+<button id="btn-text">📋 Text View</button>
 <span id="status">check ho raha hai…</span>
 <span id="log"></span>
 </header>
 <main><div id="wrap">
 <img id="shot" alt="Phone screen — live aa rahi hai…" draggable="false">
 <div id="line"></div><div id="dot"></div>
-</div></main>
+</div><aside id="textview"><h3>📋 Screen Text (live) — node par click = tap</h3><div id="nodes"></div></aside></main>
 <footer>Click = tap · Drag = swipe · Scroll = scroll · Keyboard se seedha type hoga · Esc = Back</footer>
 <script>
 const TOKEN = ${JSON.stringify(token)};
@@ -239,6 +248,82 @@ async function refreshShot() {
     log('live · ' + new Date().toLocaleTimeString());
   }
 }
+// --- Screen-text view: screenshot black/protected ho to ye dikhta hai ---
+const textView = document.getElementById('textview');
+const nodesEl = document.getElementById('nodes');
+let textMode = false;
+let screenW = 1080, screenH = 2400;
+function setTextMode(on) {
+  textMode = on;
+  textView.style.display = on ? 'block' : 'none';
+  document.getElementById('btn-text').textContent = on ? '🖼 Screenshot' : '📋 Text View';
+  if (on) refreshTree();
+}
+document.getElementById('btn-text').onclick = () => setTextMode(!textMode);
+function esc(t) { const d = document.createElement('div'); d.textContent = t || ''; return d.innerHTML; }
+async function refreshTree() {
+  if (!textMode || paused || busy || dragging || document.hidden) return;
+  const result = await cmd('tree');
+  if (!result || !result.nodes) return;
+  if (result.width) { screenW = result.width; screenH = result.height; }
+  const wins = {};
+  (result.window_info || []).forEach(w => { wins[w.index] = w; });
+  let html = '';
+  let lastWin = -1;
+  result.nodes.forEach(n => {
+    if (n.window !== lastWin) {
+      lastWin = n.window;
+      const w = wins[n.window] || {};
+      html += '<div class="win">Window ' + n.window + ' · type ' + (w.type ?? '?') + ' · ' +
+        esc(w.package || '') + (w.title ? ' · ' + esc(w.title) : '') + (w.focused ? ' · focused' : '') + '</div>';
+    }
+    const label = n.text || n.desc || ('(' + (n.class || '').split('.').pop() + ')');
+    const flags = [];
+    if (n.checked) flags.push('✓checked');
+    if (n.selected) flags.push('●selected');
+    if (n.focused) flags.push('◎focused');
+    if (n.scrollable) flags.push('↕scrollable');
+    if (n.editable) flags.push('✎editable');
+    if (n.enabled === false) flags.push('✗disabled');
+    html += '<button class="node" data-bounds="' + n.bounds + '">' + esc(label) +
+      (flags.length ? ' <span class="flag">' + flags.join(' ') + '</span>' : '') +
+      '<span class="meta">' + esc((n.class || '').split('.').pop()) + ' · ' + n.bounds + '</span></button>';
+  });
+  nodesEl.innerHTML = html || '<div class="win">Koi node nahi mila</div>';
+  log('text live · ' + result.nodes.length + ' nodes · ' + new Date().toLocaleTimeString());
+}
+nodesEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('.node');
+  if (!btn) return;
+  const b = btn.dataset.bounds.split(',').map(Number);
+  const cx = (b[0] + b[2]) / 2 / screenW;
+  const cy = (b[1] + b[3]) / 2 / screenH;
+  cmd('tap', {x: cx, y: cy}).then(() => setTimeout(refreshTree, 500));
+});
+(function treeLoop() {
+  refreshTree().finally(() => setTimeout(treeLoop, 2000));
+})();
+// Screenshot lagbhag poora black ho to khud text view khol do.
+function checkBlack() {
+  try {
+    const c = document.createElement('canvas');
+    c.width = 36; c.height = 64;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(shot, 0, 0, 36, 64);
+    const d = ctx.getImageData(0, 0, 36, 64).data;
+    let dark = 0, total = 0;
+    for (let i = 0; i < d.length; i += 16) {
+      total++;
+      if (d[i] < 18 && d[i+1] < 18 && d[i+2] < 18) dark++;
+    }
+    if (total && dark / total > 0.93 && !textMode) {
+      setTextMode(true);
+      log('screenshot black/protected — text view khul gaya');
+    }
+  } catch (e) { /* ignore */ }
+}
+shot.addEventListener('load', checkBlack);
+
 // Live loop: har ~1.5s, command/drag ke time ruk jata hai.
 (function loop() {
   refreshShot().finally(() => setTimeout(loop, 1500));
