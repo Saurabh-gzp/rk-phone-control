@@ -118,7 +118,8 @@ async function handle(req, res) {
     }
     if (body.wait) {
       const result = await new Promise((resolve) => {
-        const timer = setTimeout(() => resolve({ ok: false, error: 'timeout: phone ne jawab nahi diya (session ON hai? accessibility ON hai?)' }), 35000);
+        const waitMs = body.cmd === 'census_fill' ? 90000 : 35000;
+        const timer = setTimeout(() => resolve({ ok: false, error: 'timeout: phone ne jawab nahi diya (session ON hai? accessibility ON hai?)' }), waitMs);
         entry.waiters.push((r) => { clearTimeout(timer); resolve(r); });
       });
       return sendJson(res, 200, { id, result });
