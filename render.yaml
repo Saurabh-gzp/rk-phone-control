@@ -1,0 +1,7 @@
+services:
+  - type: web
+    name: rk-phone-control-relay
+    runtime: node
+    plan: free
+    buildCommand: ""
+    startCommand: node server.js
