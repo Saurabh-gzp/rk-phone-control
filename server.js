@@ -175,6 +175,13 @@ main{display:flex;justify-content:center;align-items:flex-start;height:calc(100v
 footer{padding:4px 12px;font-size:12px;color:#888;text-align:center}
 #textview{display:none;flex:1;min-width:280px;max-width:560px;height:100%;overflow-y:auto;background:#181818;border:2px solid #ff7a00;border-radius:10px;padding:8px;margin-left:8px}
 #textview h3{margin:4px 0 8px;font-size:15px;color:#ffb066}
+#spatial{position:relative;width:100%;background:#000;border:2px solid #555;border-radius:10px;overflow:hidden;margin-bottom:8px}
+.snode{position:absolute;background:rgba(255,122,0,.14);border:1px solid rgba(255,160,80,.75);color:#fff;font-size:10px;line-height:1.15;padding:1px 2px;overflow:hidden;text-align:left;border-radius:3px;cursor:pointer}
+.snode:hover{background:rgba(255,122,0,.45)}
+.snode.editable{border-color:#6cf;background:rgba(60,140,255,.18)}
+.snode.checked{border-color:#7e7;background:rgba(60,200,60,.22)}
+.snode.focused{outline:2px solid #ff7a00}
+.snode.disabled{opacity:.45}
 .win{font-size:12px;color:#9cf;margin:10px 0 4px;font-weight:bold}
 .node{display:block;width:100%;text-align:left;background:#242424;margin:3px 0;padding:7px 9px;font-size:14px;line-height:1.35}
 .node:hover{background:#333}
@@ -196,7 +203,7 @@ main{gap:0}
 <main><div id="wrap">
 <img id="shot" alt="Phone screen — live aa rahi hai…" draggable="false">
 <div id="line"></div><div id="dot"></div>
-</div><aside id="textview"><h3>📋 Screen Text (live) — node par click = tap</h3><div id="nodes"></div></aside></main>
+</div><aside id="textview"><h3>📋 Screen (live) — asli jagah par node, click = tap</h3><div id="spatial"></div><div id="nodes"></div></aside></main>
 <footer>Click = tap · Drag = swipe · Scroll = scroll · Keyboard se seedha type hoga · Esc = Back</footer>
 <script>
 const TOKEN = ${JSON.stringify(token)};
@@ -263,7 +270,7 @@ document.getElementById('btn-text').onclick = () => setTextMode(!textMode);
 function esc(t) { const d = document.createElement('div'); d.textContent = t || ''; return d.innerHTML; }
 async function refreshTree() {
   if (!textMode || paused || busy || dragging || document.hidden) return;
-  const result = await cmd('tree');
+  const result = await cmd('screen');
   if (!result || !result.nodes) return;
   if (result.width) { screenW = result.width; screenH = result.height; }
   const wins = {};
@@ -277,7 +284,7 @@ async function refreshTree() {
       html += '<div class="win">Window ' + n.window + ' · type ' + (w.type ?? '?') + ' · ' +
         esc(w.package || '') + (w.title ? ' · ' + esc(w.title) : '') + (w.focused ? ' · focused' : '') + '</div>';
     }
-    const label = n.text || n.desc || ('(' + (n.class || '').split('.').pop() + ')');
+    const label = n.text || n.desc || n.hint || n.state || ('(' + (n.class || '').split('.').pop() + ')');
     const flags = [];
     if (n.checked) flags.push('✓checked');
     if (n.selected) flags.push('●selected');
@@ -287,13 +294,29 @@ async function refreshTree() {
     if (n.enabled === false) flags.push('✗disabled');
     html += '<button class="node" data-bounds="' + n.bounds + '">' + esc(label) +
       (flags.length ? ' <span class="flag">' + flags.join(' ') + '</span>' : '') +
-      '<span class="meta">' + esc((n.class || '').split('.').pop()) + ' · ' + n.bounds + '</span></button>';
+      "<span class='meta'>" + esc((n.class || '').split('.').pop()) + (n.view_id ? ' · ' + esc(n.view_id) : '') + (n.error ? ' · ⚠ ' + esc(n.error) : '') + ' · ' + n.bounds + '</span></button>';
   });
   nodesEl.innerHTML = html || '<div class="win">Koi node nahi mila</div>';
+  const spatial = document.getElementById('spatial');
+  spatial.style.aspectRatio = screenW + ' / ' + screenH;
+  let shtml = '';
+  result.nodes.filter(n => n.visible !== false).forEach(n => {
+    const b = n.bounds.split(',').map(Number);
+    if (b[2] <= b[0] || b[3] <= b[1]) return;
+    const label = n.text || n.desc || n.hint || n.state || '';
+    if (!label && !n.clickable && !n.editable) return;
+    const cls = 'snode' + (n.editable ? ' editable' : '') + (n.checked ? ' checked' : '') +
+      (n.focused ? ' focused' : '') + (n.enabled === false ? ' disabled' : '');
+    shtml += '<button class="' + cls + '" data-bounds="' + n.bounds + '" title="' +
+      esc(label + ' · ' + (n.view_id || '') + ' · ' + n.bounds) + '" style="left:' + (b[0]/screenW*100) +
+      '%;top:' + (b[1]/screenH*100) + '%;width:' + ((b[2]-b[0])/screenW*100) +
+      '%;height:' + ((b[3]-b[1])/screenH*100) + '%">' + esc(label) + '</button>';
+  });
+  spatial.innerHTML = shtml;
   log('text live · ' + result.nodes.length + ' nodes · ' + new Date().toLocaleTimeString());
 }
-nodesEl.addEventListener('click', (e) => {
-  const btn = e.target.closest('.node');
+document.getElementById('textview').addEventListener('click', (e) => {
+  const btn = e.target.closest('.node,.snode');
   if (!btn) return;
   const b = btn.dataset.bounds.split(',').map(Number);
   const cx = (b[0] + b[2]) / 2 / screenW;
